@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="ur">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Magic Garden - Interactive Flowers</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #000;
+            overflow: hidden;
+            font-family: 'Segoe UI', sans-serif;
+        }
+
+        canvas {
+            display: block;
+            cursor: crosshair;
+        }
+
+        .ui {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            text-align: center;
+            pointer-events: none;
+            z-index: 100;
+        }
+
+        h1 {
+            color: rgba(255, 255, 255, 0.9);
+            font-size: 28px;
+            font-weight: 300;
+            letter-spacing: 3px;
+            text-transform: uppercase;
+            margin-bottom: 10px;
+            text-shadow: 0 0 20px rgba(255, 100, 150, 0.5);
+        }
+
+        p {
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 14px;
+            letter-spacing: 2px;
+        }
+
+        .controls {
+            position: fixed;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 15px;
+            pointer-events: all;
+        }
+
+        button {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: rgba(255, 255, 255, 0.8);
+            padding: 10px 20px;
+            border-radius: 25px;
+            cursor: pointer;
+            font-size: 12px;
+            letter-spacing: 1px;
+            transition: all 0.3s;
+            backdrop-filter: blur(10px);
+        }
+
+        button:hover {
+            background: rgba(255, 255, 255, 0.2);
+            border-color: rgba(255, 100, 150, 0.5);
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(255, 100, 150, 0.3);
+        }
+    </style>
+</head>
+<body>
+    <div class="ui">
+        <h1>Magic Garden</h1>
+        <p>Click anywhere to plant a flower</p>
+    </div>
+    
+    <canvas id="canvas"></canvas>
+    
+    <div class="controls">
+        <button onclick="clearGarden()">Clear Garden</button>
+        <button onclick="autoBloom()">Auto Bloom</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        let width, height;
+        let flowers = [];
+        let particles = [];
+        
+        // Resize canvas
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+        }
+        resize();
+        window.addEventListener('resize', resize);
+
+        // Utility functions
+        function random(min, max) {
+            return Math.random() * (max - min) + min;
+        }
+
+        function lerp(start, end, t) {
+            return start * (1 - t) + end * t;
+        }
+
+        // Particle class for magical effect
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.vx = random(-1, 1);
+                this.vy = random(-2, -0.5);
+                this.life = 1;
+                this.decay = random(0.01, 0.02);
+                this.color = color;
+                this.size = random(2, 4);
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += 0.05; // gravity
+                this.life -= this.decay;
+                this.size *= 0.98;
+            }
+
+            draw(ctx) {
+                ctx.save();
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // Flower class with curved stem and blooming animation
+        class Flower {
+            constructor(targetX, targetY) {
+                this.targetX = targetX;
+                this.targetY = targetY;
+                this.startX = targetX + random(-50, 50); // Slight random offset at bottom
+                this.startY = height;
+                
+                // Stem properties
+                this.stemHeight = height - targetY;
+                this.stemProgress = 0;
+                this.stemSpeed = random(0.02, 0.035);
+                
+                // Curved stem control points
+                this.controlX = (this.startX + this.targetX) / 2 + random(-100, 100);
+                this.controlY = (this.startY + this.targetY) / 2;
+                
+                // Current stem end position (grows from bottom to top)
+                this.currentX = this.startX;
+                this.currentY = this.startY;
+                
+                // Flower properties
+                this.size = 0;
+                this.maxSize = random(25, 40);
+                this.bloomProgress = 0;
+                this.bloomSpeed = random(0.03, 0.05);
+                this.rotation = random(0, Math.PI * 2);
+                
+                // Colors - neon gradient style like the reference image
+                this.hue = random(280, 340); // Pink to purple range
+                this.petalColors = [
+                    `hsl(${this.hue}, 80%, 60%)`,
+                    `hsl(${this.hue + 20}, 90%, 70%)`,
+                    `hsl(${this.hue - 20}, 70%, 50%)`
+                ];
+                this.centerColor = `hsl(${this.hue + 40}, 100%, 50%)`;
+                
+                this.state = 'growing'; // growing -> blooming -> idle
+                this.swayOffset = random(0, Math.PI * 2);
+                this.swaySpeed = random(0.001, 0.003);
+            }
+
+            update() {
+                // Stem growing phase
+                if (this.state === 'growing') {
+                    this.stemProgress += this.stemSpeed;
+                    
+                    if (this.stemProgress >= 1) {
+                        this.stemProgress = 1;
+                        this.state = 'blooming';
+                    }
+                    
+                    // Calculate current stem end position using quadratic bezier
+                    const t = this.stemProgress;
+                    this.currentX = (1 - t) * (1 - t) * this.startX + 
+                                   2 * (1 - t) * t * this.controlX + 
+                                   t * t * this.targetX;
+                    this.currentY = (1 - t) * (1 - t) * this.startY + 
+                                   2 * (1 - t) * t * this.controlY + 
+                                   t * t * this.targetY;
+                }
+                
+                // Blooming phase
+                if (this.state === 'blooming') {
+                    this.bloomProgress += this.bloomSpeed;
+                    this.size = this.maxSize * Math.sin(this.bloomProgress * Math.PI / 2);
+                    
+                    if (this.bloomProgress >= 1) {
+                        this.bloomProgress = 1;
+                        this.size = this.maxSize;
+                        this.state = 'idle';
+                        
+                        // Spawn particles when bloom completes
+                        for (let i = 0; i < 10; i++) {
+                            particles.push(new Particle(
+                                this.targetX, 
+                                this.targetY, 
+                                this.petalColors[0]
+                            ));
+                        }
+                    }
+                }
+                
+                // Idle sway animation
+                if (this.state === 'idle') {
+                    this.swayOffset += this.swaySpeed;
+                }
+            }
+
+            draw(ctx) {
+                // Draw stem with gradient
+                if (this.stemProgress > 0) {
+                    ctx.save();
+                    
+                    // Create stem gradient
+                    const gradient = ctx.createLinearGradient(
+                        this.startX, this.startY, 
+                        this.currentX, this.currentY
+                    );
+                    gradient.addColorStop(0, '#1a4a1a');
+                    gradient.addColorStop(0.5, '#2d7a2d');
+                    gradient.addColorStop(1, '#4caf50');
+                    
+                    ctx.strokeStyle = gradient;
+                    ctx.lineWidth = 3;
+                    ctx.lineCap = 'round';
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = 'rgba(76, 175, 80, 0.3)';
+                    
+                    // Draw curved stem
+                    ctx.beginPath();
+                    ctx.moveTo(this.startX, this.startY);
+                    ctx.quadraticCurveTo(
+                        this.controlX, 
+                        this.controlY, 
+                        this.currentX, 
+                        this.currentY
+                    );
+                    ctx.stroke();
+                    
+                    // Draw small leaves along stem
+                    if (this.stemProgress > 0.3) {
+                        this.drawLeaf(ctx, 0.3);
+                    }
+                    if (this.stemProgress > 0.6) {
+                        this.drawLeaf(ctx, 0.6);
+                    }
+                    
+                    ctx.restore();
+                }
+                
+                // Draw flower at stem end
+                if (this.state !== 'growing' || this.stemProgress > 0.9) {
+                    this.drawFlower(ctx);
+                }
+            }
+
+            drawLeaf(ctx, t) {
+                const x = (1 - t) * (1 - t) * this.startX + 
+                         2 * (1 - t) * t * this.controlX + 
+                         t * t * this.targetX;
+                const y = (1 - t) * (1 - t) * this.startY + 
+                         2 * (1 - t) * t * this.controlY + 
+                         t * t * this.targetY;
+                
+                ctx.save();
+                ctx.translate(x, y);
+                ctx.rotate(Math.atan2(this.targetY - this.controlY, this.targetX - this.controlX) + Math.PI/4);
+                
+                ctx.fillStyle = 'rgba(76, 175, 80, 0.8)';
+                ctx.beginPath();
+                ctx.ellipse(0, -10, 8, 15, 0, 0, Math.PI * 2);
+                ctx.fill();
+                
+                ctx.restore();
+            }
+
+            drawFlower(ctx) {
+                const x = this.currentX;
+                const y = this.currentY;
+                
+                ctx.save();
+                ctx.translate(x, y);
+                
+                // Sway animation
+                const sway = Math.sin(this.swayOffset) * 0.05;
+                ctx.rotate(sway);
+                
+                // Draw petals
+                const petalCount = 5;
+                for (let i = 0; i < petalCount; i++) {
+                    const angle = (Math.PI * 2 / petalCount) * i + this.rotation;
+                    
+                    ctx.save();
+                    ctx.rotate(angle);
+                    
+                    // Petal gradient
+                    const petalGrad = ctx.createRadialGradient(
+                        0, -this.size/2, 0,
+                        0, -this.size/2, this.size
+                    );
+                    petalGrad.addColorStop(0, this.petalColors[1]);
+                    petalGrad.addColorStop(0.5, this.petalColors[0]);
+                    petalGrad.addColorStop(1, this.petalColors[2]);
+                    
+                    ctx.fillStyle = petalGrad;
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = this.petalColors[0];
+                    
+                    // Draw petal shape using bezier curves
+                    ctx.beginPath();
+                    ctx.moveTo(0, 0);
+                    ctx.bezierCurveTo(
+                        -this.size/2, -this.size/3,
+                        -this.size/2, -this.size,
+                        0, -this.size * 1.2
+                    );
+                    ctx.bezierCurveTo(
+                        this.size/2, -this.size,
+                        this.size/2, -this.size/3,
+                        0, 0
+                    );
+                    ctx.fill();
+                    
+                    ctx.restore();
+                }
+                
+                // Draw center
+                ctx.fillStyle = this.centerColor;
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = this.centerColor;
+                ctx.beginPath();
+                ctx.arc(0, 0, this.size * 0.3, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Center detail
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+                ctx.beginPath();
+                ctx.arc(-3, -3, 3, 0, Math.PI * 2);
+                ctx.fill();
+                
+                ctx.restore();
+            }
+        }
+
+        // Mouse interaction
+        canvas.addEventListener('click', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            flowers.push(new Flower(x, y));
+        });
+
+        // Touch support
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const touch = e.touches[0];
+            const x = touch.clientX - rect.left;
+            const y = touch.clientY - rect.top;
+            
+            flowers.push(new Flower(x, y));
+        });
+
+        // Control functions
+        function clearGarden() {
+            flowers = [];
+            particles = [];
+        }
+
+        function autoBloom() {
+            // Create random flowers
+            for (let i = 0; i < 5; i++) {
+                setTimeout(() => {
+                    const x = random(100, width - 100);
+                    const y = random(height * 0.3, height * 0.8);
+                    flowers.push(new Flower(x, y));
+                }, i * 300);
+            }
+        }
+
+        // Animation loop
+        function animate() {
+            // Clear with fade effect for trails
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+            ctx.fillRect(0, 0, width, height);
+            
+            // Update and draw flowers
+            flowers.forEach(flower => {
+                flower.update();
+                flower.draw(ctx);
+            });
+            
+            // Update and draw particles
+            particles = particles.filter(p => p.life > 0);
+            particles.forEach(p => {
+                p.update();
+                p.draw(ctx);
+            });
+            
+            requestAnimationFrame(animate);
+        }
+
+        animate();
+
+        // Initial demo flower
+        setTimeout(() => {
+            flowers.push(new Flower(width / 2, height * 0.6));
+        }, 500);
+    </script>
+</body>
+</html>
